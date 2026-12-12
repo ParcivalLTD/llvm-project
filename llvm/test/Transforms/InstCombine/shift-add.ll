@@ -953,3 +953,73 @@ define i32 @shl_add_negative_no_flags_max_bitwidth(i32 range(i32 2, 34) %x) {
   %r = shl i32 12, %a
   ret i32 %r
 }
+
+; Pre-shift fold looking through zext nneg of a narrow add.
+; Shape from rust-lang/rust#162513 after SimplifyCFG's switch-to-shift lookup.
+define i32 @lshr_exact_zext_nneg_add_negative(i8 range(i8 8, 65) %sew) {
+; CHECK-LABEL: @lshr_exact_zext_nneg_add_negative(
+; CHECK-NEXT:    [[TZ:%.*]] = call range(i8 0, 9) i8 @llvm.cttz.i8(i8 [[SEW:%.*]], i1 true)
+; CHECK-NEXT:    [[TMP1:%.*]] = zext nneg i8 [[TZ]] to i32
+; CHECK-NEXT:    [[R:%.*]] = lshr exact i32 512, [[TMP1]]
+; CHECK-NEXT:    ret i32 [[R]]
+;
+  %tz = call range(i8 0, 9) i8 @llvm.cttz.i8(i8 %sew, i1 true)
+  %a = add nsw i8 %tz, -3
+  %z = zext nneg i8 %a to i32
+  %r = lshr exact i32 64, %z
+  ret i32 %r
+}
+
+define i32 @shl_nuw_zext_nneg_add_negative(i8 %x) {
+; CHECK-LABEL: @shl_nuw_zext_nneg_add_negative(
+; CHECK-NEXT:    [[TMP1:%.*]] = zext nneg i8 [[X:%.*]] to i32
+; CHECK-NEXT:    [[R:%.*]] = shl nuw i32 3, [[TMP1]]
+; CHECK-NEXT:    ret i32 [[R]]
+;
+  %a = add i8 %x, -2
+  %z = zext nneg i8 %a to i32
+  %r = shl nuw i32 12, %z
+  ret i32 %r
+}
+
+define <2 x i32> @lshr_exact_zext_nneg_add_negative_vec(<2 x i8> %x) {
+; CHECK-LABEL: @lshr_exact_zext_nneg_add_negative_vec(
+; CHECK-NEXT:    [[TMP1:%.*]] = zext nneg <2 x i8> [[X:%.*]] to <2 x i32>
+; CHECK-NEXT:    [[R:%.*]] = lshr exact <2 x i32> splat (i32 512), [[TMP1]]
+; CHECK-NEXT:    ret <2 x i32> [[R]]
+;
+  %a = add <2 x i8> %x, splat (i8 -3)
+  %z = zext nneg <2 x i8> %a to <2 x i32>
+  %r = lshr exact <2 x i32> splat (i32 64), %z
+  ret <2 x i32> %r
+}
+
+; negative test: no exact flag
+define i32 @lshr_zext_nneg_add_negative_no_exact(i8 %x) {
+; CHECK-LABEL: @lshr_zext_nneg_add_negative_no_exact(
+; CHECK-NEXT:    [[A:%.*]] = add i8 [[X:%.*]], -3
+; CHECK-NEXT:    [[Z:%.*]] = zext nneg i8 [[A]] to i32
+; CHECK-NEXT:    [[R:%.*]] = lshr i32 64, [[Z]]
+; CHECK-NEXT:    ret i32 [[R]]
+;
+  %a = add i8 %x, -3
+  %z = zext nneg i8 %a to i32
+  %r = lshr i32 64, %z
+  ret i32 %r
+}
+
+; negative test: the narrow add has another use
+define i32 @lshr_exact_zext_nneg_add_negative_multiuse(i8 %x, ptr %p) {
+; CHECK-LABEL: @lshr_exact_zext_nneg_add_negative_multiuse(
+; CHECK-NEXT:    [[A:%.*]] = add i8 [[X:%.*]], -3
+; CHECK-NEXT:    store i8 [[A]], ptr [[P:%.*]], align 1
+; CHECK-NEXT:    [[Z:%.*]] = zext nneg i8 [[A]] to i32
+; CHECK-NEXT:    [[R:%.*]] = lshr exact i32 64, [[Z]]
+; CHECK-NEXT:    ret i32 [[R]]
+;
+  %a = add i8 %x, -3
+  store i8 %a, ptr %p
+  %z = zext nneg i8 %a to i32
+  %r = lshr exact i32 64, %z
+  ret i32 %r
+}

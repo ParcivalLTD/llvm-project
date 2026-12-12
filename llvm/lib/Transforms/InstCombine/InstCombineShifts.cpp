@@ -474,9 +474,13 @@ Instruction *InstCombinerImpl::commonShiftTransforms(BinaryOperator &I) {
     // C << (X - AddC) --> (C >> AddC) << X
     // and
     // C >> (X - AddC) --> (C << AddC) >> X
+    // The amount may also be zext nneg (X - AddC) of a narrower add: nneg
+    // implies X u>= AddC in the narrow type, so it equals (zext X) - AddC.
     const APInt *AddC;
-    if (match(Op1, m_Add(m_Value(A), m_APInt(AddC))) && AddC->isNegative() &&
-        (-*AddC).ult(BitWidth)) {
+    bool ThroughZExt = match(
+        Op1, m_OneUse(m_NNegZExt(m_OneUse(m_Add(m_Value(A), m_APInt(AddC))))));
+    if ((ThroughZExt || match(Op1, m_Add(m_Value(A), m_APInt(AddC)))) &&
+        AddC->isNegative() && (-*AddC).ult(BitWidth)) {
       unsigned PosOffset = (-*AddC).getZExtValue();
 
       auto isSuitableForPreShift = [PosOffset, &I, AC]() {
@@ -496,8 +500,9 @@ Instruction *InstCombinerImpl::commonShiftTransforms(BinaryOperator &I) {
         Constant *NewC = ConstantInt::get(Ty, I.getOpcode() == Instruction::Shl
                                                   ? AC->lshr(PosOffset)
                                                   : AC->shl(PosOffset));
+        Value *NewAmt = ThroughZExt ? Builder.CreateZExt(A, Ty) : A;
         BinaryOperator *NewShiftOp =
-            BinaryOperator::Create(I.getOpcode(), NewC, A);
+            BinaryOperator::Create(I.getOpcode(), NewC, NewAmt);
         if (I.getOpcode() == Instruction::Shl) {
           NewShiftOp->setHasNoUnsignedWrap(I.hasNoUnsignedWrap());
         } else {
